@@ -1,9 +1,11 @@
 
 const DISCORD_API = "https://discord.com/api/v10";
-const VERSION = "LB-1.0";
+const VERSION = "LB-1.1";
 const HOUR = 60 * 60 * 1000;
 const RESEND_COOLDOWN = 60 * 1000;
 const DRAFT_LIFETIME = 15 * 60 * 1000;
+const COMPONENTS_V2 = 32768;
+const BLUE = 0x2389E8;
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -15,11 +17,7 @@ function json(data, status = 200) {
 function ephemeral(content, components = []) {
   return {
     type: 4,
-    data: {
-      content,
-      flags: 64,
-      components
-    }
+    data: { content, flags: 64, components }
   };
 }
 
@@ -110,6 +108,151 @@ function validYes(value) {
   return v === "y" || v === "yes";
 }
 
+// ----------------------------------------
+// USERNAME FORMATTING
+// ----------------------------------------
+
+function formatUsernamePlatform(value) {
+  const parts = String(value || "")
+    .split(" - ")
+    .map(part => part.trim());
+
+  if (parts.length < 2) return String(value || "").trim();
+
+  const platforms = [
+    "roblox",
+    "minecraft",
+    "steam",
+    "fortnite",
+    "discord",
+    "xbox",
+    "playstation",
+    "mobile",
+    "pc"
+  ];
+
+  // Convert old Platform - Username templates.
+  if (platforms.includes(parts[0].toLowerCase())) {
+    return parts.slice(1).join(" - ") + " - " + parts[0];
+  }
+
+  return parts.join(" - ");
+}
+
+// ----------------------------------------
+// COMPONENTS V2 LOBBY CARD
+// ----------------------------------------
+
+function textDisplay(content) {
+  return {
+    type: 10,
+    content
+  };
+}
+
+function separator() {
+  return {
+    type: 14,
+    divider: true,
+    spacing: 1
+  };
+}
+
+function lobbyComponents(values, user) {
+  const username = formatUsernamePlatform(values.username);
+
+  const components = [
+    textDisplay("# " + values.lobby_name),
+    textDisplay("Hosted by " + username),
+    separator(),
+    textDisplay(
+      "**Description:**\n" +
+      [
+        values.desc1,
+        values.desc2,
+        values.desc3,
+        values.desc4,
+        values.desc5
+      ]
+        .filter(value => String(value || "").trim())
+        .join("\n")
+    ),
+    separator()
+  ];
+
+  if (validYes(values.discord_dm)) {
+    components.push(
+      textDisplay(
+        "*Discord DM: " +
+        (user.global_name || user.username) +
+        " (<@" + user.id + ">)*"
+      )
+    );
+
+    components.push(separator());
+  }
+
+  return [
+    {
+      type: 17,
+      accent_color: BLUE,
+      components
+    }
+  ];
+}
+
+function lobbyTextLength(values, user) {
+  const descriptions = [
+    values.desc1,
+    values.desc2,
+    values.desc3,
+    values.desc4,
+    values.desc5
+  ].filter(value => String(value || "").trim());
+
+  let content =
+    "# " + values.lobby_name +
+    "\nHosted by " + formatUsernamePlatform(values.username) +
+    "\nDescription:\n" + descriptions.join("\n");
+
+  if (validYes(values.discord_dm)) {
+    content +=
+      "\nDiscord DM: " +
+      (user.global_name || user.username) +
+      " (<@" + user.id + ">)";
+  }
+
+  return content.length;
+}
+
+function lobbyMessagePayload(values, user) {
+  return {
+    flags: COMPONENTS_V2,
+    components: lobbyComponents(values, user),
+    allowed_mentions: {
+      parse: [],
+      users: validYes(values.discord_dm) ? [user.id] : []
+    }
+  };
+}
+
+async function publishLobby(env, values, user) {
+  return await discord(
+    env,
+    "/channels/" + env.LOBBIES_CHANNEL_ID + "/messages",
+    {
+      method: "POST",
+      body: JSON.stringify(
+        lobbyMessagePayload(values, user)
+      )
+    }
+  );
+}
+
+// ----------------------------------------
+// SIGNATURE VERIFICATION
+// ----------------------------------------
+
 async function verifyRequest(request, body, publicKey) {
   const signature = request.headers.get("X-Signature-Ed25519");
   const timestamp = request.headers.get("X-Signature-Timestamp");
@@ -140,6 +283,10 @@ async function verifyRequest(request, body, publicKey) {
     return false;
   }
 }
+
+// ----------------------------------------
+// DATABASE CONNECTION
+// ----------------------------------------
 
 async function database(env, action, data = {}) {
   const id = env.LOBBY_DB.idFromName("lobbybot-main");
@@ -198,7 +345,7 @@ async function showSecondModal(token, values = {}) {
       textInput("desc5", "Description 5 (Optional):", 2, false, values.desc5 || ""),
       textInput(
         "username",
-        "Username (Plat - Username):",
+        "Username - Platform:",
         1,
         true,
         values.username || "",
@@ -213,45 +360,6 @@ async function showSecondModal(token, values = {}) {
         3
       )
     ]
-  );
-}
-
-function lobbyContent(values, user) {
-  const descriptions = [
-    values.desc1,
-    values.desc2,
-    values.desc3,
-    values.desc4,
-    values.desc5
-  ].filter(value => String(value || "").trim());
-
-  let content =
-    "```" + values.lobby_name + "\n\n" +
-    "Description:\n" +
-    descriptions.join("\n") + "\n\n" +
-    "Username (Plat - Username): " + values.username;
-
-  if (validYes(values.discord_dm)) {
-    content +=
-      "\n*Discord DM: " +
-      (user.global_name || user.username) +
-      " (<@" + user.id + ">)";
-  }
-
-  return content + "```";
-}
-
-async function publishLobby(env, values, user) {
-  return await discord(
-    env,
-    "/channels/" + env.LOBBIES_CHANNEL_ID + "/messages",
-    {
-      method: "POST",
-      body: JSON.stringify({
-        content: lobbyContent(values, user),
-        allowed_mentions: { parse: [] }
-      })
-    }
   );
 }
 
@@ -286,9 +394,7 @@ async function finishForm(env, interaction, token, submitted) {
     return ephemeral("Username is required.");
   }
 
-  const content = lobbyContent(values, user);
-
-  if (content.length > 2000) {
+  if (lobbyTextLength(values, user) > 6000) {
     return ephemeral("Your lobby message is too long. Please shorten your descriptions.");
   }
 
@@ -321,8 +427,13 @@ async function finishForm(env, interaction, token, submitted) {
       {
         method: "PATCH",
         body: JSON.stringify({
-          content,
-          allowed_mentions: { parse: [] }
+          content: null,
+          flags: COMPONENTS_V2,
+          components: lobbyComponents(values, user),
+          allowed_mentions: {
+            parse: [],
+            users: validYes(values.discord_dm) ? [user.id] : []
+          }
         })
       }
     );
@@ -360,14 +471,14 @@ async function finishForm(env, interaction, token, submitted) {
 }
 
 // ----------------------------------------
-// BUTTONS
+// BUTTON HANDLING
 // ----------------------------------------
 
 async function handleButton(env, interaction, customId) {
   const user = getUser(interaction);
   const userId = user.id;
 
-  // Continue from the first modal to the second modal.
+  // Continue from first modal.
   if (customId.startsWith("lb:continue:")) {
     const token = customId.slice("lb:continue:".length);
     const draft = await database(env, "draft/get", { token });
@@ -506,7 +617,7 @@ async function handleButton(env, interaction, customId) {
 // ----------------------------------------
 
 async function handleInteraction(env, interaction) {
-  // Discord PING
+  // PING
   if (interaction.type === 1) {
     return { type: 1 };
   }
@@ -565,7 +676,7 @@ async function handleInteraction(env, interaction) {
     const customId = interaction.data.custom_id;
     const fields = getFields(interaction.data);
 
-    // FIRST MODAL SUBMITTED
+    // FIRST MODAL
     if (customId.startsWith("lb:form1:")) {
       const token = customId.slice("lb:form1:".length);
       const draft = await database(env, "draft/get", { token });
@@ -584,8 +695,6 @@ async function handleInteraction(env, interaction) {
         values
       });
 
-      // Show a Continue button.
-      // Pressing it opens the second modal.
       return ephemeral(
         "Part 1 saved! Continue to complete your lobby details.",
         [
@@ -601,7 +710,7 @@ async function handleInteraction(env, interaction) {
       );
     }
 
-    // SECOND MODAL SUBMITTED
+    // SECOND MODAL
     if (customId.startsWith("lb:form2:")) {
       const token = customId.slice("lb:form2:".length);
 

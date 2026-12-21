@@ -1,0 +1,29 @@
+
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lobbybot",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-21",
+
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "LOBBY_DB",
+        "class_name": "LobbyDatabase"
+      }
+    ]
+  },
+
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["LobbyDatabase"]
+    }
+  ],
+
+  "vars": {
+    "CREATE_CHANNEL_ID": "1584512802524110878",
+    "LOBBIES_CHANNEL_ID": "1584512858891362366",
+    "GUILD_ID": "1584210524151873538"
+  }
+}
